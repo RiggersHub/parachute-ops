@@ -399,7 +399,7 @@
   <div class="login-box" id="loginPanel">
     <h2>Parachute Management System</h2>
     <div class="subtitle">"I will be sure always"</div>
-    <div style="font-size:9px;color:var(--text-muted);margin-bottom:8px;">v6.20.0</div>
+    <div style="font-size:9px;color:var(--text-muted);margin-bottom:8px;">v6.40.0</div>
     <input type="text" id="loginUser" class="form-input" placeholder="Enter last name" style="margin-bottom:12px;" list="loginUserList" autocomplete="off">
     <datalist id="loginUserList"></datalist>
     <input type="password" id="loginPin" class="form-input" placeholder="Enter PIN" maxlength="10" style="text-align:center;font-size:18px;letter-spacing:8px;" onkeydown="if(event.key==='Enter')doLogin()">
@@ -5459,6 +5459,29 @@ function renderHome(){
 
   html+=`<div class="psr-section">
     <div class="psr-section-title">📢 Announcements <button class="btn btn-sm btn-secondary" onclick="addAnnouncement()" style="margin-left:8px;">+ Add</button></div>`;
+
+  // OSD alerts from uploaded files shown as announcement-style banners
+  const csvOSDAnnounc=getCSVFileOSDAlerts();
+  const csvRed=csvOSDAnnounc.filter(function(a){return a.status==='red';});
+  const csvYellow=csvOSDAnnounc.filter(function(a){return a.status==='yellow';});
+  if(csvRed.length>0){
+    html+=`<div style="border:1px solid #dc2626;border-radius:8px;padding:12px;margin-bottom:10px;background:rgba(220,38,38,0.1);">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;">
+        <span style="font-size:16px;">🔴</span>
+        <span style="font-size:12px;font-weight:700;color:#dc2626;">OSD ALERT — Chutes Reaching End of Service Life THIS YEAR</span>
+      </div>
+      <div style="font-size:12px;color:var(--text-secondary);">${csvRed.length} chute${csvRed.length!==1?'s':''} from uploaded files must be removed from service. Go to <strong>Upload Files</strong> tab for details.</div>
+    </div>`;
+  }
+  if(csvYellow.length>0){
+    html+=`<div style="border:1px solid #d97706;border-radius:8px;padding:12px;margin-bottom:10px;background:rgba(217,119,6,0.1);">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;">
+        <span style="font-size:16px;">🟡</span>
+        <span style="font-size:12px;font-weight:700;color:#d97706;">OSD NOTICE — Chutes Reaching End of Service Life NEXT YEAR</span>
+      </div>
+      <div style="font-size:12px;color:var(--text-secondary);">${csvYellow.length} chute${csvYellow.length!==1?'s':''} from uploaded files are approaching OSD. Go to <strong>Upload Files</strong> tab for details.</div>
+    </div>`;
+  }
   if(allAnnouncements.length>0){
     allAnnouncements.slice().reverse().forEach((a,ri)=>{
       const i=allAnnouncements.length-1-ri;
@@ -7367,24 +7390,7 @@ function renderCSVUpload(){
     <div id="csvFileName" style="margin-top:8px;font-size:12px;color:var(--text-muted);"></div>
   </div>`;
 
-  html+=`<div id="csvStep2" style="display:none;">
-    <div class="psr-section">
-      <div class="psr-section-title">⚙️ Map Columns & Assign System</div>
-      <div style="font-size:12px;color:var(--text-muted);margin-bottom:12px;">Match your spreadsheet columns to fields. Serial Number is required.</div>
-      <div id="csvColumnMapping"></div>
-      <div style="margin-top:16px;display:flex;gap:16px;align-items:end;">
-        <div>
-          <div style="font-size:11px;color:var(--text-muted);margin-bottom:4px;">System Type</div>
-          <select id="csvSystem" style="background:var(--bg-input);border:1px solid var(--border);border-radius:6px;color:var(--text-primary);padding:8px 12px;font-size:13px;font-family:inherit;outline:none;">
-            <option value="T-11">T-11</option><option value="T-11R">T-11R</option><option value="T-11R SP">T-11R SP</option>
-            <option value="MC-6">MC-6</option><option value="RA-1">RA-1</option><option value="RA-1R">RA-1R</option>
-          </select>
-        </div>
-        <button class="btn btn-primary" onclick="csvDoImport()">✅ Upload & Save</button>
-        <button class="btn btn-secondary" onclick="csvReset()">✕ Cancel</button>
-      </div>
-    </div>
-  </div>`;
+  /* csvStep2 hidden — system picker now shown as a modal via showSystemPicker() */
 
   html+=`<div class="psr-section">
     <div class="psr-section-title">📁 Uploaded Files</div>`;
@@ -7571,7 +7577,7 @@ function handleCSVFile(file){
           var data=XLSX.utils.sheet_to_json(ws,{header:1});
           if(data.length>0){
             csvParsedData={headers:data[0].map(String), rows:data.slice(1)};
-            showColumnMapping();
+            showSystemPicker();
           }
         });
       }catch(err){toast('❌ Error reading Excel file','error');}
@@ -7601,7 +7607,7 @@ function parseCSVText(text, delim){
     if(row.some(function(c){return c.trim();})) rows.push(row);
   }
   csvParsedData={headers:headers,rows:rows};
-  showColumnMapping();
+  showSystemPicker();
 }
 
 function parseCSVLine(line,delim){
@@ -7623,26 +7629,22 @@ function parseCSVLine(line,delim){
   return result;
 }
 
-function showColumnMapping(){
+function autoDetectColumns(){
+  // Silently auto-detect column indices from headers
   if(!csvParsedData) return;
-  document.getElementById('csvStep2').style.display='';
-
-  var fields=[
-    {key:'serialNumber',label:'Serial Number',required:true},
-    {key:'dom',label:'DOM'},{key:'pis',label:'PIS'},{key:'dBag',label:'D-Bag #'},
-    {key:'packer',label:'Packer'},{key:'ip',label:'IP'},{key:'packDate',label:'Pack Date'},
-    {key:'expirationDate',label:'Expiration Date'}
-  ];
   var headers=csvParsedData.headers;
-
+  var fields=[
+    {key:'serialNumber'},{key:'dom'},{key:'pis'},{key:'dBag'},
+    {key:'packer'},{key:'ip'},{key:'packDate'},{key:'expirationDate'}
+  ];
   csvColumnMap={};
   fields.forEach(function(f){
     var idx=headers.findIndex(function(h){
       var hl=h.toLowerCase().replace(/[^a-z0-9]/g,'');
-      if(f.key==='serialNumber') return hl.includes('serial')||hl.includes('sn');
+      if(f.key==='serialNumber') return hl.includes('serial')||hl==='sn'||hl.startsWith('sn');
       if(f.key==='dom') return hl.includes('dom')||hl.includes('manufacture');
       if(f.key==='pis') return hl==='pis';
-      if(f.key==='dBag') return hl.includes('dbag')||hl.includes('bag');
+      if(f.key==='dBag') return hl.includes('dbag')||hl.includes('dbag');
       if(f.key==='packer') return hl.includes('packer')&&!hl.includes('inspector');
       if(f.key==='ip') return hl==='ip'||hl.includes('inspector');
       if(f.key==='packDate') return hl.includes('packdate')||hl==='packed';
@@ -7651,40 +7653,44 @@ function showColumnMapping(){
     });
     if(idx>=0) csvColumnMap[f.key]=idx;
   });
-
-  var mapHTML='<table class="psr-table"><thead><tr><th>Field</th><th>Your Column</th><th>Sample</th></tr></thead><tbody>';
-  fields.forEach(function(f){
-    var opts='<option value="">— skip —</option>';
-    headers.forEach(function(h,i){
-      opts+='<option value="'+i+'" '+(csvColumnMap[f.key]===i?'selected':'')+'>'+h+'</option>';
-    });
-    var sample=csvColumnMap[f.key]!==undefined&&csvParsedData.rows[0]?csvParsedData.rows[0][csvColumnMap[f.key]]||'':'';
-    mapHTML+='<tr><td><strong>'+f.label+'</strong>'+(f.required?' <span style="color:var(--danger);">*</span>':'')+'</td>';
-    mapHTML+='<td><select onchange="csvMapCol(\''+f.key+'\',this.value)" style="background:var(--bg-input);border:1px solid var(--border);border-radius:4px;color:var(--text-primary);padding:4px 8px;font-size:12px;font-family:inherit;outline:none;width:100%;">'+opts+'</select></td>';
-    mapHTML+='<td style="color:var(--text-muted);font-size:11px;" id="csvSample_'+f.key+'">'+esc(String(sample))+'</td></tr>';
-  });
-  mapHTML+='</tbody></table>';
-  document.getElementById('csvColumnMapping').innerHTML=mapHTML;
 }
 
-function csvMapCol(field,val){
-  if(val==='') delete csvColumnMap[field];
-  else csvColumnMap[field]=parseInt(val);
-  var sampleEl=document.getElementById('csvSample_'+field);
-  if(sampleEl){
-    var idx=csvColumnMap[field];
-    sampleEl.textContent=idx!==undefined&&csvParsedData.rows[0]?csvParsedData.rows[0][idx]||'':'';
-  }
+function showSystemPicker(){
+  // Simple modal: just pick the system type, then import
+  if(!csvParsedData) return;
+  autoDetectColumns();
+  var rowCount=csvParsedData.rows.filter(function(r){return r.some(function(c){return String(c||'').trim();});}).length;
+  var sysOpts=['T-11','T-11R','T-11R SP','MC-6','RA-1','RA-1R','RA-1 DBSL'];
+  var body='<div style="text-align:left;">';
+  body+='<div style="font-size:13px;color:var(--text-muted);margin-bottom:16px;">📄 <strong>'+esc(window._csvFileName||'file')+'</strong> — '+rowCount+' rows detected</div>';
+  body+='<div style="font-size:13px;font-weight:600;margin-bottom:8px;">Which parachute system is this file for?</div>';
+  body+='<select id="sysPickerSelect" style="width:100%;background:var(--bg-input);border:1px solid var(--border);border-radius:6px;color:var(--text-primary);padding:10px 12px;font-size:14px;font-family:inherit;outline:none;">';
+  sysOpts.forEach(function(s){ body+='<option value="'+s+'">'+s+'</option>'; });
+  body+='</select></div>';
+  showConfirm('Import File', body, [
+    {label:'Cancel', cls:'btn-secondary', fn:function(){ csvReset(); }},
+    {label:'✅ Import', cls:'btn-primary', fn:function(){
+      var sel=document.getElementById('sysPickerSelect');
+      window._csvImportSys=sel?sel.value:'T-11';
+      csvDoImport();
+    }}
+  ]);
 }
+
+// Legacy stub — kept so old references don't throw
+function showColumnMapping(){ showSystemPicker(); }
+function csvMapCol(){}
 
 function csvDoImport(){
   if(!csvParsedData||!csvParsedData.rows.length){toast('No data to import','error');return;}
 
-  var sys=document.getElementById('csvSystem').value;
+  // System comes from the simple picker modal
+  var sys=window._csvImportSys||'T-11';
   var fileName=window._csvFileName||'upload.csv';
   var now=new Date();
   var uploadedAt=now.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'});
 
+  // Use auto-detected column map (already set by autoDetectColumns)
   var mapKeys=Object.keys(csvColumnMap);
   var labels={serialNumber:'Serial #',dom:'DOM',pis:'PIS',dBag:'D-Bag #',packer:'Packer',ip:'IP',packDate:'Pack Date',expirationDate:'Expiration'};
   var mappedHeaders=mapKeys.map(function(k){return labels[k]||k;});
@@ -7730,14 +7736,12 @@ function csvDoImport(){
     showConfirm('OSD Alert', warnMsg, [{label:'Acknowledged',cls:'btn-primary',fn:function(){}}]);
   }
 
-  toast('✅ '+allRows.length+' rows saved to '+sys,'success');
-  
-  // Also add to master inventory
+  // Add to master inventory
   var snIdx=mapKeys.indexOf('serialNumber');
   var domIdx=mapKeys.indexOf('dom');
   var pisIdx=mapKeys.indexOf('pis');
+  var added=0, updated=0;
   if(snIdx>=0){
-    var added=0;
     allRows.forEach(function(row){
       var sn=row[snIdx]?row[snIdx].trim():'';
       if(!sn) return;
@@ -7746,19 +7750,21 @@ function csvDoImport(){
       var osd=calcOSDString(dom,pis);
       if(!S.masterInventory) S.masterInventory={};
       if(!S.masterInventory[sn]){
-        var sysType=(document.getElementById('csvSystem')||{}).value||'T-11';
-        S.masterInventory[sn]={dom:dom,pis:pis,osd:osd,systemType:sysType};
+        S.masterInventory[sn]={dom:dom,pis:pis,osd:osd,systemType:sys};
         added++;
       } else {
-        // Update existing if blank
         if(!S.masterInventory[sn].dom&&dom) S.masterInventory[sn].dom=dom;
         if(!S.masterInventory[sn].pis&&pis) S.masterInventory[sn].pis=pis;
         S.masterInventory[sn].osd=calcOSDString(S.masterInventory[sn].dom,S.masterInventory[sn].pis);
+        updated++;
       }
     });
     save();
-    if(added>0) toast(added+' chutes added to master inventory','info',3000);
   }
+  var msg='✅ '+sys+': '+allRows.length+' rows imported';
+  if(added>0) msg+=' — '+added+' new chutes added to inventory';
+  if(updated>0) msg+=' — '+updated+' updated';
+  toast(msg,'success',4000);
   
   csvReset();
 }
