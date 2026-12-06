@@ -399,7 +399,7 @@
   <div class="login-box" id="loginPanel">
     <h2>Parachute Management System</h2>
     <div class="subtitle">"I will be sure always"</div>
-    <div style="font-size:9px;color:var(--text-muted);margin-bottom:8px;">v6.10.0</div>
+    <div style="font-size:9px;color:var(--text-muted);margin-bottom:8px;">v6.20.0</div>
     <input type="text" id="loginUser" class="form-input" placeholder="Enter last name" style="margin-bottom:12px;" list="loginUserList" autocomplete="off">
     <datalist id="loginUserList"></datalist>
     <input type="password" id="loginPin" class="form-input" placeholder="Enter PIN" maxlength="10" style="text-align:center;font-size:18px;letter-spacing:8px;" onkeydown="if(event.key==='Enter')doLogin()">
@@ -3327,7 +3327,7 @@ function renderSections(){
     return dates.length>0?dates.sort()[0]:'9999-99-99';
   }
   Object.keys(groups).forEach(function(sys){
-    groups[sys].sort(function(a,b){ return getSectionEarliestExp(a).localeCompare(getSectionEarliestExp(b)); });
+    // No sort — preserve insertion order (newest bin stays at top via unshift)
   });
 
   // Get active tab - always fall back to first group that has sections
@@ -4838,7 +4838,7 @@ function renderWizardStep(){
         if(!allCats.includes(c)) allCats.push(c);
       });
     });
-    const extraCats=['Popped','Maintenance','Inspection','Repair','Out of Service'];
+    const extraCats=['Popped','Maintenance','Inspection','Repair','Out of Service']; // Note: 'Expired' intentionally excluded
     extraCats.forEach(c=>{if(!allCats.includes(c)) allCats.push(c);});
     if(d.statusCats.length===0){
       d.facilityTypes.forEach(ft=>{
@@ -4855,7 +4855,7 @@ function renderWizardStep(){
     d.statusCats.forEach(c=>{if(!allCats.includes(c)) allCats.push(c);});
 
     html+=`<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">`;
-    allCats.forEach(cat=>{
+    allCats.filter(cat=>cat!=='Expired').forEach(cat=>{
       const checked=d.statusCats.includes(cat)?'checked':'';
       html+=`<label style="display:flex;align-items:center;gap:8px;padding:8px;border:1px solid var(--border);border-radius:6px;cursor:pointer;font-size:13px;${d.statusCats.includes(cat)?'background:var(--accent-dim);':''}">
         <input type="checkbox" ${checked} onchange="wizToggleStatus('${esc(cat)}',this.checked)"> ${esc(cat)}
@@ -5575,6 +5575,19 @@ function undoDelAnnouncement(){
 }
 
 // ══ PSR DASHBOARD ══
+function showStatDetail(label,detail){
+  var rows=Object.keys(detail||{});
+  if(rows.length===0){showConfirm(label,'<div style="color:var(--text-muted);font-size:13px;">No entries recorded.</div>',[{label:'Close',cls:'btn-secondary',fn:function(){}}]);return;}
+  var body='<table style="width:100%;border-collapse:collapse;font-size:13px;">'
+    +'<thead><tr><th style="text-align:left;padding:6px 8px;border-bottom:1px solid var(--border);">System</th>'
+    +'<th style="text-align:right;padding:6px 8px;border-bottom:1px solid var(--border);">Count</th></tr></thead><tbody>';
+  var total=0;
+  rows.forEach(function(sys){var n=detail[sys];total+=n;body+='<tr><td style="padding:5px 8px;">'+sys+'</td><td style="text-align:right;padding:5px 8px;font-weight:700;">'+n+'</td></tr>';});
+  body+='<tr style="border-top:2px solid var(--border);"><td style="padding:6px 8px;font-weight:700;">TOTAL</td><td style="text-align:right;padding:6px 8px;font-weight:700;">'+total+'</td></tr>';
+  body+='</tbody></table>';
+  showConfirm(label,body,[{label:'Close',cls:'btn-secondary',fn:function(){}}]);
+}
+
 function renderPSR(){
   const c=document.getElementById('psrContent');
   if(!c) return;
@@ -5624,11 +5637,19 @@ function renderPSR(){
     });
   });
 
-  // Popped/Maintenance totals
-  let totalPopped=0, totalMaint=0;
+  // Popped/Maintenance/OOS totals
+  let totalPopped=0, totalMaint=0, totalOOS=0;
+  const maintDetail={}, oosDetail={};
   STATUS_SYS.forEach(sys=>{
     (S.statusCounts[sys]?.popped||[]).forEach(e=>totalPopped+=(parseInt(e.count)||0));
-    (S.statusCounts[sys]?.maintenance||[]).forEach(e=>totalMaint+=(parseInt(e.count)||0));
+    (S.statusCounts[sys]?.maintenance||[]).forEach(e=>{
+      var n=parseInt(e.count)||0; totalMaint+=n;
+      if(n>0){if(!maintDetail[sys]) maintDetail[sys]=0; maintDetail[sys]+=n;}
+    });
+    (S.statusCounts[sys]?.outofservice||[]).forEach(e=>{
+      var n=parseInt(e.count)||0; totalOOS+=n;
+      if(n>0){if(!oosDetail[sys]) oosDetail[sys]=0; oosDetail[sys]+=n;}
+    });
   });
 
   let html='';
@@ -5677,31 +5698,36 @@ function renderPSR(){
   else S.sections.forEach(sec=>{
     if(sec.systemType==='RA-1 DBSL') actualRA1DBSL+=countRealRows(sec)+(parseInt(sec.bulkCount)||0);
   });
-  // Add popped + maintenance per system to actuals
+  // Add popped + maintenance + out of service per system to actuals
   ['T-11'].forEach(sys=>{
     (S.statusCounts[sys]?.popped||[]).forEach(e=>actualT11+=(parseInt(e.count)||0));
     (S.statusCounts[sys]?.maintenance||[]).forEach(e=>actualT11+=(parseInt(e.count)||0));
+    (S.statusCounts[sys]?.outofservice||[]).forEach(e=>actualT11+=(parseInt(e.count)||0));
   });
-  // T-11R — its own separate tracker key now
   ['T-11R'].forEach(sys=>{
     (S.statusCounts[sys]?.popped||[]).forEach(e=>actualT11R+=(parseInt(e.count)||0));
     (S.statusCounts[sys]?.maintenance||[]).forEach(e=>actualT11R+=(parseInt(e.count)||0));
+    (S.statusCounts[sys]?.outofservice||[]).forEach(e=>actualT11R+=(parseInt(e.count)||0));
   });
   ['MC-6'].forEach(sys=>{
     (S.statusCounts[sys]?.popped||[]).forEach(e=>actualMC6+=(parseInt(e.count)||0));
     (S.statusCounts[sys]?.maintenance||[]).forEach(e=>actualMC6+=(parseInt(e.count)||0));
+    (S.statusCounts[sys]?.outofservice||[]).forEach(e=>actualMC6+=(parseInt(e.count)||0));
   });
   ['RA-1'].forEach(sys=>{
     (S.statusCounts[sys]?.popped||[]).forEach(e=>actualRA1+=(parseInt(e.count)||0));
     (S.statusCounts[sys]?.maintenance||[]).forEach(e=>actualRA1+=(parseInt(e.count)||0));
+    (S.statusCounts[sys]?.outofservice||[]).forEach(e=>actualRA1+=(parseInt(e.count)||0));
   });
   ['RA-1R'].forEach(sys=>{
     (S.statusCounts[sys]?.popped||[]).forEach(e=>actualRA1R+=(parseInt(e.count)||0));
     (S.statusCounts[sys]?.maintenance||[]).forEach(e=>actualRA1R+=(parseInt(e.count)||0));
+    (S.statusCounts[sys]?.outofservice||[]).forEach(e=>actualRA1R+=(parseInt(e.count)||0));
   });
   ['RA-1 DBSL'].forEach(sys=>{
     (S.statusCounts[sys]?.popped||[]).forEach(e=>actualRA1DBSL+=(parseInt(e.count)||0));
     (S.statusCounts[sys]?.maintenance||[]).forEach(e=>actualRA1DBSL+=(parseInt(e.count)||0));
+    (S.statusCounts[sys]?.outofservice||[]).forEach(e=>actualRA1DBSL+=(parseInt(e.count)||0));
   });
 
   const capT11=S.capacityT11||0, capT11R=S.capacityT11R||0, capT11RSP=S.capacityT11RSP||0, capMC6=S.capacityMC6||0, capRA1=S.capacityRA1||0, capRA1R=S.capacityRA1R||0, capRA1DBSL=S.capacityRA1DBSL||0;
@@ -5789,7 +5815,10 @@ function renderPSR(){
     <div class="psr-stat warning"><div class="psr-stat-value">${totalPopped}</div><div class="psr-stat-label">Total Unpacked</div></div>
     <div class="psr-stat ${expiring7>0?'danger':'success'}"><div class="psr-stat-value">${expiring7}</div><div class="psr-stat-label">Expiring ≤ 7 Days</div></div>
     <div class="psr-stat ${expiring30>0?'warning':'success'}"><div class="psr-stat-value">${expiring30}</div><div class="psr-stat-label">Expiring ≤ 30 Days</div></div>
-    <div class="psr-stat warning"><div class="psr-stat-value">${totalMaint}</div><div class="psr-stat-label">In Maintenance</div></div>
+    <div class="psr-stat warning" style="cursor:pointer;" onclick="showStatDetail('Maintenance',${JSON.stringify(maintDetail)})" title="Click for breakdown">
+      <div class="psr-stat-value">${totalMaint}</div><div class="psr-stat-label">In Maintenance 🔍</div></div>
+    <div class="psr-stat danger" style="cursor:pointer;" onclick="showStatDetail('Out of Service',${JSON.stringify(oosDetail)})" title="Click for breakdown">
+      <div class="psr-stat-value">${totalOOS}</div><div class="psr-stat-label">Out of Service 🔍</div></div>
   </div>`;
 
   // ── Unpacked Chutes by System ──
@@ -6246,7 +6275,11 @@ function renderABNPlanner(){
 
   // ── ABN Ops table (sorted by date ascending) ──
   var sortedOps=S.abnOps.map(function(op,i){return {op:op,i:i};}).sort(function(a,b){
-    var da=a.op.date||'9999-99-99', db=b.op.date||'9999-99-99';
+    // Blank dates sort to top (new entries), filled dates sort ascending
+    var da=a.op.date||'', db=b.op.date||'';
+    if(!da&&!db) return 0;
+    if(!da) return -1;
+    if(!db) return 1;
     return da<db?-1:da>db?1:0;
   });
   var totalRequested=0;
