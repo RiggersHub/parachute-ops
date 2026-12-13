@@ -399,7 +399,7 @@
   <div class="login-box" id="loginPanel">
     <h2>Parachute Management System</h2>
     <div class="subtitle">"I will be sure always"</div>
-    <div style="font-size:9px;color:var(--text-muted);margin-bottom:8px;">v6.40.0</div>
+    <div style="font-size:9px;color:var(--text-muted);margin-bottom:8px;">v6.50.0</div>
     <input type="text" id="loginUser" class="form-input" placeholder="Enter last name" style="margin-bottom:12px;" list="loginUserList" autocomplete="off">
     <datalist id="loginUserList"></datalist>
     <input type="password" id="loginPin" class="form-input" placeholder="Enter PIN" maxlength="10" style="text-align:center;font-size:18px;letter-spacing:8px;" onkeydown="if(event.key==='Enter')doLogin()">
@@ -604,7 +604,14 @@
     </div>
   </div>
   <div style="padding:0 24px 8px;">
-    <input type="text" class="form-input" id="invSearch" placeholder="Search inventory..." style="max-width:300px;font-size:12px;" oninput="renderInventory()">
+    <input type="text" class="form-input" id="invSearch" placeholder="Search inventory..." style="max-width:300px;font-size:12px;display:inline-block;" oninput="renderInventory()">
+    <select id="invSort" class="form-input" style="font-size:12px;width:auto;display:inline-block;margin-left:8px;" onchange="localStorage.setItem('pms_inv_sort',this.value);renderInventory()">
+      <option value="sn_asc">Sort: Serial # (low → high)</option>
+      <option value="sn_desc">Sort: Serial # (high → low)</option>
+      <option value="osd_asc">Sort: OSD (soonest first)</option>
+      <option value="osd_desc">Sort: OSD (latest first)</option>
+    </select>
+    <button class="btn btn-danger btn-sm" style="margin-left:8px;" onclick="deleteSelectedInventory()">🗑 Delete Selected</button>
   </div>
   <div style="padding:0 24px;">
     <div id="inventoryList" style="max-height:600px;overflow-y:auto;border:1px solid var(--border);border-radius:6px;"></div>
@@ -5833,14 +5840,15 @@ function renderPSR(){
   </div>`;
 
   // Remaining stat cards in their own grid row
+  window._maintDetail=maintDetail; window._oosDetail=oosDetail;
   html+=`<div class="psr-summary">
     <div class="psr-stat"><div class="psr-stat-value">${totalChutes}</div><div class="psr-stat-label">Total RFI</div></div>
     <div class="psr-stat warning"><div class="psr-stat-value">${totalPopped}</div><div class="psr-stat-label">Total Unpacked</div></div>
     <div class="psr-stat ${expiring7>0?'danger':'success'}"><div class="psr-stat-value">${expiring7}</div><div class="psr-stat-label">Expiring ≤ 7 Days</div></div>
     <div class="psr-stat ${expiring30>0?'warning':'success'}"><div class="psr-stat-value">${expiring30}</div><div class="psr-stat-label">Expiring ≤ 30 Days</div></div>
-    <div class="psr-stat warning" style="cursor:pointer;" onclick="showStatDetail('Maintenance',${JSON.stringify(maintDetail)})" title="Click for breakdown">
+    <div class="psr-stat warning" style="cursor:pointer;" onclick="showStatDetail('Maintenance',window._maintDetail)" title="Click for breakdown">
       <div class="psr-stat-value">${totalMaint}</div><div class="psr-stat-label">In Maintenance 🔍</div></div>
-    <div class="psr-stat danger" style="cursor:pointer;" onclick="showStatDetail('Out of Service',${JSON.stringify(oosDetail)})" title="Click for breakdown">
+    <div class="psr-stat danger" style="cursor:pointer;" onclick="showStatDetail('Out of Service',window._oosDetail)" title="Click for breakdown">
       <div class="psr-stat-value">${totalOOS}</div><div class="psr-stat-label">Out of Service 🔍</div></div>
   </div>`;
 
@@ -7433,6 +7441,8 @@ function renderCSVUpload(){
   });
   if(!hasAny){
     html+=`<div style="color:var(--text-muted);font-size:12px;padding:8px;">No files uploaded yet. Upload a CSV or Excel file above.</div>`;
+  } else {
+    html+=`<div style="margin-top:8px;"><button class="btn btn-danger btn-sm" onclick="csvDeleteAll()">🗑 Delete All Files</button></div>`;
   }
   html+=`</div>`;
 
@@ -7499,6 +7509,38 @@ function csvGoPage(p){
 function csvOpenFile(sys,idx){
   csvCurrentView={system:sys,fileIdx:idx,page:1};
   renderCSVUpload();
+}
+
+function csvDeleteAll(){
+  var sns={}, nFiles=0;
+  Object.keys(csvUploads).forEach(function(sys){
+    (csvUploads[sys]||[]).forEach(function(f){
+      nFiles++;
+      var si=(f.headers||[]).findIndex(function(h){return /serial/i.test(h);});
+      if(si<0) return;
+      (f.rows||[]).forEach(function(r){var sn=String(r[si]||'').trim(); if(sn) sns[sn]=1;});
+    });
+  });
+  var snList=Object.keys(sns).filter(function(sn){return S.masterInventory&&S.masterInventory[sn];});
+  function wipe(alsoInv){
+    var backupFiles=JSON.parse(JSON.stringify(csvUploads));
+    var backupInv={};
+    csvUploads={}; 
+    if(alsoInv) snList.forEach(function(sn){backupInv[sn]=S.masterInventory[sn];delete S.masterInventory[sn];});
+    csvCurrentView=null;
+    saveCSVUploads();
+    auditLog('section','Uploads Deleted','Deleted all '+nFiles+' uploaded files'+(alsoInv?' and '+snList.length+' inventory chutes':''));
+    renderCSVUpload();
+    toast('🗑 Deleted '+nFiles+' file'+(nFiles!==1?'s':'')+(alsoInv?' + '+snList.length+' chutes':''),'warning',10000,{label:'Undo',fn:function(){
+      csvUploads=backupFiles;
+      Object.keys(backupInv).forEach(function(k){S.masterInventory[k]=backupInv[k];});
+      saveCSVUploads(); renderCSVUpload(); toast('Restored','success');
+    }});
+  }
+  showConfirm('Delete All Files','Delete all <strong>'+nFiles+'</strong> uploaded file'+(nFiles!==1?'s':'')+'?<br><br>'+snList.length+' of those serial numbers are in your inventory. Remove them from inventory too?',
+    [{label:'Cancel',cls:'btn-secondary',fn:function(){}},
+     {label:'Files only',cls:'btn-secondary',fn:function(){wipe(false);}},
+     {label:'Files + inventory',cls:'btn-danger',fn:function(){wipe(true);}}]);
 }
 
 function csvDeleteFile(sys,idx){
@@ -9475,7 +9517,28 @@ function renderInventory(){
   html+='</div>';
 
   // Tab content
-  var sysSNs=groups[activeInvTab]||[];
+  var sysSNs=(groups[activeInvTab]||[]).slice();
+  var sortMode=localStorage.getItem('pms_inv_sort')||'sn_asc';
+  var sortSel=document.getElementById('invSort'); if(sortSel&&sortSel.value!==sortMode) sortSel.value=sortMode;
+  function _osdTime(sn){
+    var it=inv[sn]||{};
+    var d=calcOSD(it.dom,it.pis);
+    if(!(d instanceof Date)||isNaN(d.getTime())) d=parseAnyDate(it.osd);
+    return (d&&!isNaN(d.getTime()))?d.getTime():null;
+  }
+  var _cmpSN=function(a,b){return a.localeCompare(b,undefined,{numeric:true,sensitivity:'base'});};
+  sysSNs.sort(function(a,b){
+    if(sortMode==='sn_desc') return _cmpSN(b,a);
+    if(sortMode==='osd_asc'||sortMode==='osd_desc'){
+      var ta=_osdTime(a), tb=_osdTime(b);
+      if(ta===null&&tb===null) return _cmpSN(a,b);
+      if(ta===null) return 1;   // blanks always last
+      if(tb===null) return -1;
+      if(ta===tb) return _cmpSN(a,b);
+      return sortMode==='osd_asc'?ta-tb:tb-ta;
+    }
+    return _cmpSN(a,b);
+  });
   html+='<div style="border:0.5px solid var(--border);border-radius:0 8px 8px 8px;padding:12px;background:var(--bg-card);">';
   html+='<table class="data-table"><thead><tr>';
   html+='<th style="width:32px;"><input type="checkbox" onchange="toggleAllInv(this.checked)"></th>';
@@ -9625,6 +9688,22 @@ function deleteInventoryItem(sn){
        save();renderInventory();
        toast(sn+' removed','warning',8000,{label:'Undo',fn:function(){
          S.masterInventory[sn]=backup;save();renderInventory();toast('Restored','success');
+       }});
+     }}]);
+}
+function deleteSelectedInventory(){
+  var sns=getSelectedInventory();
+  if(sns.length===0){toast('Select chutes first (use the checkboxes or Select All)','warning');return;}
+  showConfirm('Delete Selected','Remove <strong>'+sns.length+'</strong> chute'+(sns.length!==1?'s':'')+' from inventory?',
+    [{label:'Cancel',cls:'btn-secondary',fn:function(){}},
+     {label:'Delete '+sns.length,cls:'btn-danger',fn:function(){
+       var backup={};
+       sns.forEach(function(sn){backup[sn]=S.masterInventory[sn];delete S.masterInventory[sn];});
+       auditLog('section','Inventory Deleted','Removed '+sns.length+' chutes from master inventory');
+       save();renderInventory();
+       toast(sns.length+' removed','warning',10000,{label:'Undo',fn:function(){
+         Object.keys(backup).forEach(function(k){S.masterInventory[k]=backup[k];});
+         save();renderInventory();toast('Restored','success');
        }});
      }}]);
 }
