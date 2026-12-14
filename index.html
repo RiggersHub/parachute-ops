@@ -399,7 +399,7 @@
   <div class="login-box" id="loginPanel">
     <h2>Parachute Management System</h2>
     <div class="subtitle">"I will be sure always"</div>
-    <div style="font-size:9px;color:var(--text-muted);margin-bottom:8px;">v6.50.0</div>
+    <div style="font-size:9px;color:var(--text-muted);margin-bottom:8px;">v6.70.0</div>
     <input type="text" id="loginUser" class="form-input" placeholder="Enter last name" style="margin-bottom:12px;" list="loginUserList" autocomplete="off">
     <datalist id="loginUserList"></datalist>
     <input type="password" id="loginPin" class="form-input" placeholder="Enter PIN" maxlength="10" style="text-align:center;font-size:18px;letter-spacing:8px;" onkeydown="if(event.key==='Enter')doLogin()">
@@ -978,6 +978,19 @@ function calcOSDString(dom,pis){
   const osd=calcOSD(dom,pis);
   if(!osd || !(osd instanceof Date) || isNaN(osd.getTime())) return '';
   return `${(osd.getMonth()+1).toString().padStart(2,'0')}/${osd.getFullYear().toString().slice(-2)}`;
+}
+
+// Convert Excel serial numbers (e.g. 41192) to MM/DD/YYYY; leave everything else alone
+function fixExcelDate(v){
+  var t=String(v==null?'':v).trim();
+  if(/^\d{5}(\.\d+)?$/.test(t)){
+    var n=parseFloat(t);
+    if(n>20000&&n<60000){
+      var d=new Date(Math.round((n-25569)*86400000));
+      return String(d.getUTCMonth()+1).padStart(2,'0')+'/'+String(d.getUTCDate()).padStart(2,'0')+'/'+d.getUTCFullYear();
+    }
+  }
+  return t;
 }
 
 function parseAnyDate(str){
@@ -7476,7 +7489,7 @@ function renderCSVViewer(c){
       <tbody>`;
   pageRows.forEach((row,i)=>{
     html+=`<tr><td style="color:var(--text-muted);">${startIdx+i+1}</td>`;
-    row.forEach(cell=>html+=`<td>${esc(String(cell||''))}</td>`);
+    row.forEach((cell,ci)=>html+=`<td>${esc(/dom|pis|pack|exp/i.test(file.headers[ci]||'')?fixExcelDate(cell):String(cell||''))}</td>`);
     html+=`</tr>`;
   });
   html+=`</tbody></table></div>`;
@@ -7746,6 +7759,10 @@ function csvDoImport(){
   var allRows=csvParsedData.rows.filter(function(r){return r.some(function(c){return String(c||'').trim();});}).map(function(row){
     var mapped=mapKeys.map(function(k){return String(row[csvColumnMap[k]]||'');});
     var unmapped=unmappedIdxs.map(function(i){return String(row[i]||'');});
+    // Convert Excel serial numbers in date columns to real dates
+    ['dom','pis','packDate','expirationDate'].forEach(function(k){
+      var ix=mapKeys.indexOf(k); if(ix>=0) mapped[ix]=fixExcelDate(mapped[ix]);
+    });
     return mapped.concat(unmapped);
   });
 
@@ -7775,7 +7792,7 @@ function csvDoImport(){
     if(osdDetails.length>0&&osdDetails.length<=10) warnMsg+='<div style="font-size:12px;margin-top:8px;color:var(--text-secondary);">'+osdDetails.join('<br>')+'</div>';
     else if(osdDetails.length>10) warnMsg+='<div style="font-size:12px;margin-top:8px;color:var(--text-secondary);">'+osdDetails.slice(0,10).join('<br>')+'<br>...and '+(osdDetails.length-10)+' more</div>';
     warnMsg+='</div>';
-    showConfirm('OSD Alert', warnMsg, [{label:'Acknowledged',cls:'btn-primary',fn:function(){}}]);
+    showConfirm('OSD Alert', warnMsg, [{label:'Acknowledged',cls:'btn-primary',fn:function(){setTimeout(function(){var f=window._pendingSummary;window._pendingSummary=null;if(f)f();},60);}}]);
   }
 
   // Add to master inventory
@@ -7783,10 +7800,13 @@ function csvDoImport(){
   var domIdx=mapKeys.indexOf('dom');
   var pisIdx=mapKeys.indexOf('pis');
   var added=0, updated=0;
+  var _seen={}, _dupes=[], _blankRows=[];
   if(snIdx>=0){
-    allRows.forEach(function(row){
+    allRows.forEach(function(row,_ri){
       var sn=row[snIdx]?row[snIdx].trim():'';
-      if(!sn) return;
+      if(!sn){_blankRows.push(_ri+2);return;}   // +2 = Excel row number (header is row 1)
+      if(_seen[sn]){_dupes.push(sn+' (rows '+_seen[sn]+' & '+(_ri+2)+')');}
+      else _seen[sn]=_ri+2;
       var dom=domIdx>=0?(row[domIdx]||'').trim():'';
       var pis=pisIdx>=0?(row[pisIdx]||'').trim():'';
       var osd=calcOSDString(dom,pis);
@@ -7807,6 +7827,18 @@ function csvDoImport(){
   if(added>0) msg+=' — '+added+' new chutes added to inventory';
   if(updated>0) msg+=' — '+updated+' updated';
   toast(msg,'success',4000);
+  var _showSummary=function(){
+  if(snIdx<0){
+    showConfirm('No Serial Column Found','The file was saved, but no column with "serial" in its name was found, so nothing was added to inventory. Rename the serial number header to <strong>Serial Number</strong> and upload again.',[{label:'OK',cls:'btn-primary',fn:function(){}}]);
+  } else if(_dupes.length>0||_blankRows.length>0){
+    var rep='<div style="text-align:left;font-size:13px;"><div style="margin-bottom:8px;">'+allRows.length+' rows read &rarr; '+Object.keys(_seen).length+' unique serial numbers in inventory.</div>';
+    if(_dupes.length>0) rep+='<div style="margin-bottom:8px;"><strong>Duplicate serial numbers ('+_dupes.length+')</strong> were merged into one:<br>'+_dupes.slice(0,15).map(esc).join('<br>')+(_dupes.length>15?'<br>...and '+(_dupes.length-15)+' more':'')+'</div>';
+    if(_blankRows.length>0) rep+='<div><strong>Blank serial number ('+_blankRows.length+')</strong> skipped at Excel row'+(_blankRows.length!==1?'s':'')+': '+_blankRows.slice(0,15).join(', ')+(_blankRows.length>15?'...':'')+'</div>';
+    rep+='</div>';
+    showConfirm('Import Summary',rep,[{label:'OK',cls:'btn-primary',fn:function(){}}]);
+  }
+  };
+  if(osdRed>0||osdYellow>0) window._pendingSummary=_showSummary; else _showSummary();
   
   csvReset();
 }
@@ -9472,6 +9504,14 @@ function doFinalProcessSignIn(signOutIdx,live,popped,scannedIn,isMulti){
 }
 
 function renderInventory(){
+  var _fixed=false;
+  Object.keys(S.masterInventory||{}).forEach(function(k){
+    var it=S.masterInventory[k]; if(!it) return;
+    ['dom','pis'].forEach(function(f){
+      var nv=fixExcelDate(it[f]); if(it[f]&&nv!==String(it[f]).trim()){it[f]=nv;_fixed=true;}
+    });
+  });
+  if(_fixed) save();
   var container=document.getElementById('inventoryList');
   var countEl=document.getElementById('invCount');
   if(!container) return;
