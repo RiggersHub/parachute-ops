@@ -399,7 +399,7 @@
   <div class="login-box" id="loginPanel">
     <h2>Parachute Management System</h2>
     <div class="subtitle">"I will be sure always"</div>
-    <div style="font-size:9px;color:var(--text-muted);margin-bottom:8px;">v6.90.0</div>
+    <div style="font-size:9px;color:var(--text-muted);margin-bottom:8px;">v7.10.0</div>
     <input type="text" id="loginUser" class="form-input" placeholder="Enter last name" style="margin-bottom:12px;" list="loginUserList" autocomplete="off">
     <datalist id="loginUserList"></datalist>
     <input type="password" id="loginPin" class="form-input" placeholder="Enter PIN" maxlength="10" style="text-align:center;font-size:18px;letter-spacing:8px;" onkeydown="if(event.key==='Enter')doLogin()">
@@ -604,8 +604,8 @@
     </div>
   </div>
   <div style="padding:0 24px 8px;">
-    <input type="text" class="form-input" id="invSearch" placeholder="Search inventory..." style="max-width:300px;font-size:12px;display:inline-block;" oninput="renderInventory()">
-    <select id="invSort" class="form-input" style="font-size:12px;width:auto;display:inline-block;margin-left:8px;" onchange="localStorage.setItem('pms_inv_sort',this.value);renderInventory()">
+    <input type="text" class="form-input" id="invSearch" placeholder="Search inventory..." style="max-width:300px;font-size:12px;display:inline-block;" oninput="window._invPage=1;renderInventory()">
+    <select id="invSort" class="form-input" style="font-size:12px;width:auto;display:inline-block;margin-left:8px;" onchange="localStorage.setItem('pms_inv_sort',this.value);window._invPage=1;renderInventory()">
       <option value="sn_asc">Sort: Serial # (low → high)</option>
       <option value="sn_desc">Sort: Serial # (high → low)</option>
       <option value="osd_asc">Sort: OSD (soonest first)</option>
@@ -718,6 +718,15 @@ function load(){
   }catch(e){}
   // Ensure all required properties exist
   if(!S.sections) S.sections=[];
+  // Recompute stored OSD strings (PIS limit is 16 yrs for T-11, 14 for others)
+  try{
+    S.sections.forEach(function(sec){(sec.rows||[]).forEach(function(r){
+      if(r.dom||r.pis){var o=calcOSDString(r.dom,r.pis,sec.systemType); if(o&&o!==r.osd) r.osd=o;}
+    });});
+    Object.keys(S.masterInventory||{}).forEach(function(k){
+      var it=S.masterInventory[k]; if(it&&(it.dom||it.pis)){var o=calcOSDString(it.dom,it.pis,it.systemType); if(o&&o!==it.osd) it.osd=o;}
+    });
+  }catch(e){}
   if(!S.signedOut) S.signedOut=[];
   // Drop ghost/legacy signedOut entries — only keep valid status=out entries
   S.signedOut=S.signedOut.filter(function(so){
@@ -958,8 +967,10 @@ function onDateKey(e,el,secId,ri,fld){
 }
 
 // ══ OSD (Out of Service Date) CALCULATION ══
-// OSD = earlier of: DOM + 21 years, PIS + 14 years
-function calcOSD(dom, pis){
+// OSD = earlier of: DOM + 21 years, PIS + 14 years (16 years for T-11)
+// PIS limit: 14 years for most systems, 16 years for T-11 only. DOM limit: 21 years.
+function pisYearsFor(sys){ return String(sys||'').trim().toUpperCase()==='T-11'?16:14; }
+function calcOSD(dom, pis, sys){
   let osdDom=null, osdPis=null;
   if(dom){
     const d=parseAnyDate(dom);
@@ -967,15 +978,15 @@ function calcOSD(dom, pis){
   }
   if(pis){
     const d=parseAnyDate(pis);
-    if(d && !isNaN(d.getTime())){ osdPis=new Date(d); osdPis.setFullYear(osdPis.getFullYear()+14); }
+    if(d && !isNaN(d.getTime())){ osdPis=new Date(d); osdPis.setFullYear(osdPis.getFullYear()+pisYearsFor(sys)); }
   }
   if(osdDom && osdPis) return osdDom<osdPis?osdDom:osdPis;
   return osdDom||osdPis||null;
 }
 
 // Returns OSD as display string "MM/YY" like the original
-function calcOSDString(dom,pis){
-  const osd=calcOSD(dom,pis);
+function calcOSDString(dom,pis,sys){
+  const osd=calcOSD(dom,pis,sys);
   if(!osd || !(osd instanceof Date) || isNaN(osd.getTime())) return '';
   return `${(osd.getMonth()+1).toString().padStart(2,'0')}/${osd.getFullYear().toString().slice(-2)}`;
 }
@@ -1041,8 +1052,8 @@ function parseAnyDate(str){
 }
 
 // Returns: 'red' (expires this year), 'yellow' (expires next year), or null
-function getOSDStatus(dom, pis){
-  const osd=calcOSD(dom, pis);
+function getOSDStatus(dom, pis, sys){
+  const osd=calcOSD(dom, pis, sys);
   if(!osd || !(osd instanceof Date) || isNaN(osd.getTime())) return null;
   const now=new Date();
   const thisYear=now.getFullYear();
@@ -1052,8 +1063,8 @@ function getOSDStatus(dom, pis){
   return null;
 }
 
-function formatOSDMonth(dom, pis){
-  const osd=calcOSD(dom, pis);
+function formatOSDMonth(dom, pis, sys){
+  const osd=calcOSD(dom, pis, sys);
   if(!osd || !(osd instanceof Date) || isNaN(osd.getTime())) return '';
   const months=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   return months[osd.getMonth()]+' '+osd.getFullYear();
@@ -1066,12 +1077,12 @@ function getPackLogOSDAlerts(){
   const thisYear=now.getFullYear();
   S.sections.forEach(sec=>{
     sec.rows.forEach(r=>{
-      const status=getOSDStatus(r.dom, r.pis);
+      const status=getOSDStatus(r.dom, r.pis, sec.systemType);
       if(status){
-        const osd=calcOSD(r.dom, r.pis);
+        const osd=calcOSD(r.dom, r.pis, sec.systemType);
         alerts.push({
           sn:r.serialNumber||'—', bin:sec.binLocation, system:sec.systemType,
-          dom:r.dom||'', pis:r.pis||'', osd:osd, osdMonth:formatOSDMonth(r.dom,r.pis),
+          dom:r.dom||'', pis:r.pis||'', osd:osd, osdMonth:formatOSDMonth(r.dom,r.pis,sec.systemType),
           status:status, secId:sec.id
         });
       }
@@ -1097,12 +1108,12 @@ function getCSVFileOSDAlerts(){
   Object.keys(inv).forEach(sn=>{
     if(inPack[sn]) return;
     const it=inv[sn]||{};
-    const status=getOSDStatus(it.dom||'',it.pis||'');
+    const status=getOSDStatus(it.dom||'',it.pis||'',it.systemType);
     if(!status) return;
     alerts.push({
       sn:sn, system:it.systemType||'Unknown', fileName:'Inventory',
-      dom:toMMYY(it.dom), pis:toMMYY(it.pis), osd:calcOSD(it.dom||'',it.pis||''),
-      osdMonth:formatOSDMonth(it.dom||'',it.pis||''), status:status
+      dom:toMMYY(it.dom), pis:toMMYY(it.pis), osd:calcOSD(it.dom||'',it.pis||'',it.systemType),
+      osdMonth:formatOSDMonth(it.dom||'',it.pis||'',it.systemType), status:status
     });
   });
   alerts.sort((a,b)=>{const at=a.osd?a.osd.getTime():Infinity;const bt=b.osd?b.osd.getTime():Infinity;return at-bt;});
@@ -1485,20 +1496,34 @@ async function loadFromDB() {
     var sectionIds = sections.map(s => s.id);
     var records = [];
     if (sectionIds.length > 0) {
-      var { data: recs, error: recErr } = await sbClient
-        .from('pms_pack_records')
-        .select('*')
-        .in('section_id', sectionIds)
-        .order('sort_order');
-      if (recErr) throw recErr;
-      records = recs || [];
+      records = [];
+      for (var _rf = 0; ; _rf += 1000) {
+        var { data: recs, error: recErr } = await sbClient
+          .from('pms_pack_records')
+          .select('*')
+          .in('section_id', sectionIds)
+          .order('sort_order')
+          .order('id')
+          .range(_rf, _rf + 999);
+        if (recErr) throw recErr;
+        records = records.concat(recs || []);
+        if (!recs || recs.length < 1000) break;
+      }
     }
     
-    // Load master inventory
-    var { data: inventory } = await sbClient
-      .from('pms_master_inventory')
-      .select('*')
-      .eq('unit_id', activeUnitId);
+    // Load master inventory (paged: Supabase returns at most 1000 rows per request)
+    var inventory = [];
+    for (var _from = 0; ; _from += 1000) {
+      var { data: _inv, error: _invErr } = await sbClient
+        .from('pms_master_inventory')
+        .select('*')
+        .eq('unit_id', activeUnitId)
+        .order('serial_number')
+        .range(_from, _from + 999);
+      if (_invErr) throw _invErr;
+      inventory = inventory.concat(_inv || []);
+      if (!_inv || _inv.length < 1000) break;
+    }
     
     // Load status counts
     var { data: statusCounts } = await sbClient
@@ -1731,7 +1756,11 @@ async function saveToDB() {
     if (invRows.length > 0) {
       // Insert in batches of 500
       for (var b = 0; b < invRows.length; b += 500) {
-        await sbClient.from('pms_master_inventory').insert(invRows.slice(b, b + 500));
+        var { error: _insErr } = await sbClient.from('pms_master_inventory').insert(invRows.slice(b, b + 500));
+        if (_insErr) {
+          console.error('Inventory save failed:', _insErr);
+          toast('⚠️ Inventory save failed for rows ' + (b + 1) + '–' + Math.min(b + 500, invRows.length) + ': ' + (_insErr.message || 'unknown error'), 'error', 10000);
+        }
       }
     }
     
@@ -3263,7 +3292,7 @@ function validateSN(secId,ri,sn){
     const inv=S.masterInventory[sn];
     if(inv.dom) sec.rows[ri].dom=inv.dom;
     if(inv.pis) sec.rows[ri].pis=inv.pis;
-    sec.rows[ri].osd=calcOSDString(sec.rows[ri].dom,sec.rows[ri].pis);
+    sec.rows[ri].osd=calcOSDString(sec.rows[ri].dom,sec.rows[ri].pis,sec.systemType);
     save(); renderSections(); toast(`S/N ${sn} found — auto-populated`,'success',2000);
   } else {
     showConfirm('Serial Number Not Found',
@@ -3573,11 +3602,11 @@ function sectionHTML(sec){
 function rowHTML(sec,r,i){
   const locked=r._locked;
   const dis=locked?'disabled':'';
-  const osdStatus=getOSDStatus(r.dom, r.pis);
+  const osdStatus=getOSDStatus(r.dom, r.pis, sec.systemType);
   let rowStyle='';
   if(osdStatus==='red') rowStyle='background:rgba(220,38,38,0.12);';
   else if(osdStatus==='yellow') rowStyle='background:rgba(217,119,6,0.12);';
-  const osdDisplay=r.osd||calcOSDString(r.dom,r.pis)||'—';
+  const osdDisplay=calcOSDString(r.dom,r.pis,sec.systemType)||r.osd||'—';
   const osdColor=osdStatus==='red'?'color:#dc2626;font-weight:700;':osdStatus==='yellow'?'color:#d97706;font-weight:700;':'';
   var ti=i*8+1;
   var soStyle='';
@@ -3720,7 +3749,7 @@ function upd(secId,ri,fld,val){
   const s=S.sections.find(x=>x.id===secId); if(!s||!s.rows[ri])return;
   s.rows[ri][fld]=val;
   if(fld==='dom'||fld==='pis'){
-    s.rows[ri].osd=calcOSDString(s.rows[ri].dom,s.rows[ri].pis);
+    s.rows[ri].osd=calcOSDString(s.rows[ri].dom,s.rows[ri].pis,s.systemType);
     // Re-render the full row to update highlighting
     const tb=document.getElementById(`tb-${secId}`);
     if(tb){
@@ -7471,7 +7500,7 @@ function renderCSVViewer(c){
   const files=csvUploads[v.system];
   if(!files||!files[v.fileIdx]){csvCurrentView=null;renderCSVUpload();return;}
   const file=files[v.fileIdx];
-  const perPage=50;
+  const perPage=150;
   const totalPages=Math.ceil(file.rows.length/perPage);
   const page=Math.max(1,Math.min(v.page||1,totalPages));
   const startIdx=(page-1)*perPage;
@@ -7800,8 +7829,8 @@ function csvDoImport(){
     allRows.forEach(function(row,i){
       var dom=domCol>=0?(row[domCol]||''):'';
       var pis=pisCol>=0?(row[pisCol]||''):'';
-      var status=getOSDStatus(dom,pis);
-      if(status==='red'){ osdRed++; osdDetails.push((snCol>=0?row[snCol]:'Row '+(i+1))+' → '+formatOSDMonth(dom,pis)); }
+      var status=getOSDStatus(dom,pis,sys);
+      if(status==='red'){ osdRed++; osdDetails.push((snCol>=0?row[snCol]:'Row '+(i+1))+' → '+formatOSDMonth(dom,pis,sys)); }
       else if(status==='yellow'){ osdYellow++; }
     });
   }
@@ -7830,7 +7859,7 @@ function csvDoImport(){
       else _seen[sn]=_ri+2;
       var dom=domIdx>=0?(row[domIdx]||'').trim():'';
       var pis=pisIdx>=0?(row[pisIdx]||'').trim():'';
-      var osd=calcOSDString(dom,pis);
+      var osd=calcOSDString(dom,pis,sys);
       if(!S.masterInventory) S.masterInventory={};
       if(!S.masterInventory[sn]){
         S.masterInventory[sn]={dom:dom,pis:pis,osd:osd,systemType:sys};
@@ -7838,7 +7867,7 @@ function csvDoImport(){
       } else {
         if(!S.masterInventory[sn].dom&&dom) S.masterInventory[sn].dom=dom;
         if(!S.masterInventory[sn].pis&&pis) S.masterInventory[sn].pis=pis;
-        S.masterInventory[sn].osd=calcOSDString(S.masterInventory[sn].dom,S.masterInventory[sn].pis);
+        S.masterInventory[sn].osd=calcOSDString(S.masterInventory[sn].dom,S.masterInventory[sn].pis,S.masterInventory[sn].systemType||sys);
         updated++;
       }
     });
@@ -9583,7 +9612,7 @@ function renderInventory(){
   var sortSel=document.getElementById('invSort'); if(sortSel&&sortSel.value!==sortMode) sortSel.value=sortMode;
   function _osdTime(sn){
     var it=inv[sn]||{};
-    var d=calcOSD(it.dom,it.pis);
+    var d=calcOSD(it.dom,it.pis,it.systemType);
     if(!(d instanceof Date)||isNaN(d.getTime())) d=parseAnyDate(it.osd);
     return (d&&!isNaN(d.getTime()))?d.getTime():null;
   }
@@ -9600,12 +9629,26 @@ function renderInventory(){
     }
     return _cmpSN(a,b);
   });
+  // Paging: 150 chutes per page
+  var invPerPage=150;
+  var invTotalPages=Math.max(1,Math.ceil(sysSNs.length/invPerPage));
+  var invPg=Math.min(Math.max(1,window._invPage||1),invTotalPages); window._invPage=invPg;
+  var pageSNs=sysSNs.slice((invPg-1)*invPerPage,invPg*invPerPage);
+  var pagerHTML='';
+  if(invTotalPages>1){
+    var _b='padding:4px 12px;font-size:12px;';
+    pagerHTML='<div style="display:flex;align-items:center;justify-content:center;gap:10px;padding:8px 0;font-size:12px;color:var(--text-muted);">'
+      +'<button class="btn btn-secondary btn-sm" style="'+_b+'" '+(invPg<=1?'disabled':'onclick="invGoPage('+(invPg-1)+')"')+'>◀ Prev</button>'
+      +'<span>Page <strong>'+invPg+'</strong> of '+invTotalPages+' &nbsp;('+((invPg-1)*invPerPage+1)+'–'+Math.min(invPg*invPerPage,sysSNs.length)+' of '+sysSNs.length+')</span>'
+      +'<button class="btn btn-secondary btn-sm" style="'+_b+'" '+(invPg>=invTotalPages?'disabled':'onclick="invGoPage('+(invPg+1)+')"')+'>Next ▶</button></div>';
+  }
   html+='<div style="border:0.5px solid var(--border);border-radius:0 8px 8px 8px;padding:12px;background:var(--bg-card);">';
+  html+=pagerHTML;
   html+='<table class="data-table"><thead><tr>';
   html+='<th style="width:32px;"><input type="checkbox" onchange="toggleAllInv(this.checked)"></th>';
   html+='<th>Serial Number</th><th>DOM</th><th>PIS</th><th>OSD</th><th>Location</th><th>System</th><th style="width:80px;"></th>';
   html+='</tr></thead><tbody>';
-  sysSNs.forEach(function(sn){
+  pageSNs.forEach(function(sn){
     var item=inv[sn];
     var location='\u2014';
     S.sections.forEach(function(sec){
@@ -9621,7 +9664,7 @@ function renderInventory(){
     html+='<td style="font-weight:600;cursor:pointer;color:var(--accent);" onclick="showChuteHistory(\''+esc(sn)+'\')" title="Click for history">'+esc(sn)+'</td>';
     html+='<td style="font-size:11px;">'+(toMMYY(item.dom)||'—')+'</td>';
     html+='<td style="font-size:11px;">'+(toMMYY(item.pis)||'—')+'</td>';
-    html+='<td style="font-size:11px;">'+(calcOSDString(item.dom,item.pis)||toMMYY(item.osd)||'—')+'</td>';
+    html+='<td style="font-size:11px;">'+(calcOSDString(item.dom,item.pis,item.systemType)||toMMYY(item.osd)||'—')+'</td>';
     html+='<td style="font-size:11px;color:var(--text-muted);">'+location+'</td>';
     html+='<td><select onchange="updateInventorySystemType(\''+esc(sn)+'\',this.value)" style="background:var(--bg-input);border:1px solid var(--border);border-radius:4px;color:var(--text-primary);padding:3px 6px;font-size:11px;outline:none;font-family:inherit;max-width:90px;">'+sysOpts+'</select></td>';
     html+='<td style="display:flex;gap:4px;">';
@@ -9630,11 +9673,13 @@ function renderInventory(){
     html+='</td>';
     html+='</tr>';
   });
-  html+='</tbody></table></div>';
+  html+='</tbody></table>'+pagerHTML+'</div>';
   container.innerHTML=html;
 }
 
+function invGoPage(n){ window._invPage=n; renderInventory(); var l=document.getElementById('inventoryList'); if(l) l.scrollTop=0; }
 function switchInvTab(sys){
+  window._invPage=1;
   localStorage.setItem('pms_inv_tab',sys);
   renderInventory();
 }
@@ -9674,6 +9719,7 @@ function updateInventorySystemType(sn, newSys){
   if(!S.masterInventory[sn]) return;
   var old=S.masterInventory[sn].systemType||'—';
   S.masterInventory[sn].systemType=newSys;
+  S.masterInventory[sn].osd=calcOSDString(S.masterInventory[sn].dom,S.masterInventory[sn].pis,newSys);
   auditLog('section','Inventory System Changed',sn+': '+old+' → '+(newSys||'—'));
   save();
   // Switch tab to show new system
@@ -9701,14 +9747,14 @@ function showAddInventory(){
 function updateInventoryField(sn,fld,val){
   if(!S.masterInventory||!S.masterInventory[sn]) return;
   S.masterInventory[sn][fld]=val.trim();
-  S.masterInventory[sn].osd=calcOSDString(S.masterInventory[sn].dom,S.masterInventory[sn].pis);
+  S.masterInventory[sn].osd=calcOSDString(S.masterInventory[sn].dom,S.masterInventory[sn].pis,S.masterInventory[sn].systemType);
   // Also update in any RPR section rows
   S.sections.forEach(function(sec){
     sec.rows.forEach(function(r){
       if(r.serialNumber===sn){
         if(fld==='dom') r.dom=val.trim();
         if(fld==='pis') r.pis=val.trim();
-        r.osd=calcOSDString(r.dom,r.pis);
+        r.osd=calcOSDString(r.dom,r.pis,sec.systemType);
       }
     });
   });
@@ -9731,6 +9777,7 @@ function bulkSetSystemType(){
     var sn=cb.dataset.sn;
     if(sn&&S.masterInventory[sn]){
       S.masterInventory[sn].systemType=sysType;
+      S.masterInventory[sn].osd=calcOSDString(S.masterInventory[sn].dom,S.masterInventory[sn].pis,sysType);
       count++;
     }
   });
@@ -9874,7 +9921,7 @@ function quickScanEntry(secId){
     var inv=S.masterInventory[sn];
     if(inv.dom) row.dom=inv.dom;
     if(inv.pis) row.pis=inv.pis;
-    row.osd=calcOSDString(row.dom,row.pis);
+    row.osd=calcOSDString(row.dom,row.pis,sec.systemType);
   } else {
     // Add to master inventory
     S.masterInventory[sn]={dom:'',pis:'',osd:''};
@@ -9948,7 +9995,7 @@ function handleBinScan(code,secId){
     if(S.masterInventory[code]){
       row.dom=S.masterInventory[code].dom||'';
       row.pis=S.masterInventory[code].pis||'';
-      row.osd=calcOSDString(row.dom,row.pis);
+      row.osd=calcOSDString(row.dom,row.pis,sec.systemType);
     } else {
       S.masterInventory[code]={dom:'',pis:'',osd:''};
     }
