@@ -399,7 +399,7 @@
   <div class="login-box" id="loginPanel">
     <h2>Parachute Management System</h2>
     <div class="subtitle">"I will be sure always"</div>
-    <div style="font-size:9px;color:var(--text-muted);margin-bottom:8px;">v6.70.0</div>
+    <div style="font-size:9px;color:var(--text-muted);margin-bottom:8px;">v6.90.0</div>
     <input type="text" id="loginUser" class="form-input" placeholder="Enter last name" style="margin-bottom:12px;" list="loginUserList" autocomplete="off">
     <datalist id="loginUserList"></datalist>
     <input type="password" id="loginPin" class="form-input" placeholder="Enter PIN" maxlength="10" style="text-align:center;font-size:18px;letter-spacing:8px;" onkeydown="if(event.key==='Enter')doLogin()">
@@ -993,6 +993,17 @@ function fixExcelDate(v){
   return t;
 }
 
+// Any date (or Excel serial) -> "MM/YY"; unparseable values returned as-is
+function toMMYY(v){
+  var t=String(v==null?'':v).trim();
+  if(!t) return '';
+  var d=parseAnyDate(t);
+  if(!d||isNaN(d.getTime())) return t;
+  var useUTC=/^\d{5}(\.\d+)?$/.test(t);
+  var m=useUTC?d.getUTCMonth()+1:d.getMonth()+1, y=useUTC?d.getUTCFullYear():d.getFullYear();
+  return String(m).padStart(2,'0')+'/'+String(y%100).padStart(2,'0');
+}
+
 function parseAnyDate(str){
   if(!str) return null;
   str=String(str).trim();
@@ -1076,30 +1087,22 @@ function getCSVOSDAlerts(){
 }
 
 function getCSVFileOSDAlerts(){
+  // OSD alerts now come from the master INVENTORY (not the uploaded files),
+  // so they keep working even if uploaded files are deleted.
   const alerts=[];
-  if(!csvUploads) return alerts;
-  Object.entries(csvUploads).forEach(([sys,files])=>{
-    if(sys==='_loaded') return;
-    if(!Array.isArray(files)) return;
-    files.forEach((file,fi)=>{
-      const domCol=file.headers.findIndex(h=>h.toLowerCase().includes('dom'));
-      const pisCol=file.headers.findIndex(h=>h.toLowerCase().includes('pis'));
-      const snCol=file.headers.findIndex(h=>h.toLowerCase().includes('serial'));
-      if(domCol===-1&&pisCol===-1) return;
-      file.rows.forEach((row,ri)=>{
-        const dom=domCol>=0?(row[domCol]||''):'';
-        const pis=pisCol>=0?(row[pisCol]||''):'';
-        const status=getOSDStatus(dom,pis);
-        if(status){
-          const osd=calcOSD(dom,pis);
-          alerts.push({
-            sn:snCol>=0?(row[snCol]||'Row '+(ri+1)):'Row '+(ri+1),
-            system:sys, fileName:file.fileName,
-            dom:dom, pis:pis, osd:osd, osdMonth:formatOSDMonth(dom,pis),
-            status:status, fileIdx:fi, rowIdx:ri
-          });
-        }
-      });
+  const inv=(S&&S.masterInventory)||{};
+  // Chutes already listed from pack records are skipped here to avoid double-listing
+  const inPack={};
+  try{ getPackLogOSDAlerts().forEach(a=>{inPack[a.sn]=1;}); }catch(e){}
+  Object.keys(inv).forEach(sn=>{
+    if(inPack[sn]) return;
+    const it=inv[sn]||{};
+    const status=getOSDStatus(it.dom||'',it.pis||'');
+    if(!status) return;
+    alerts.push({
+      sn:sn, system:it.systemType||'Unknown', fileName:'Inventory',
+      dom:toMMYY(it.dom), pis:toMMYY(it.pis), osd:calcOSD(it.dom||'',it.pis||''),
+      osdMonth:formatOSDMonth(it.dom||'',it.pis||''), status:status
     });
   });
   alerts.sort((a,b)=>{const at=a.osd?a.osd.getTime():Infinity;const bt=b.osd?b.osd.getTime():Infinity;return at-bt;});
@@ -1222,10 +1225,11 @@ function daysUntilPurge(deletedAt){
 // ── Confirm Dialog ──
 function showConfirm(title,message,actions){
   const o=document.getElementById('confirmOverlay'),d=document.getElementById('confirmDialog');
+  d._tok=(d._tok||0)+1; const _tok=d._tok;
   let h=`<div class="confirm-icon">⚠️</div><div class="confirm-title">${title}</div><div class="confirm-message">${message}</div><div class="confirm-actions">`;
   actions.forEach((a,i)=>{ h+=`<button class="btn ${a.cls||'btn-secondary'}" data-ai="${i}">${a.label}</button>`; });
   h+='</div>'; d.innerHTML=h; o.classList.add('active');
-  d.querySelectorAll('button[data-ai]').forEach(b=>{ b.addEventListener('click',()=>{ const idx=+b.dataset.ai; try{if(actions[idx]?.fn) actions[idx].fn();}catch(e){console.log('Action error:',e.message);} o.classList.remove('active'); }); });
+  d.querySelectorAll('button[data-ai]').forEach(b=>{ b.addEventListener('click',()=>{ const idx=+b.dataset.ai; try{if(actions[idx]?.fn) actions[idx].fn();}catch(e){console.log('Action error:',e.message);} if(d._tok===_tok) o.classList.remove('active'); }); });
 }
 
 // ── Nav ──
@@ -5473,7 +5477,7 @@ function renderHome(){
     if(packOSD.length>0) html+=buildOSDAlertsHTML(packOSD, 'OSD Alerts — Rigger Pack Records ('+packOSD.length+')');
     if(csvOSD.length>0){
       const csvAlertsForDisplay=csvOSD.map(function(a){return{sn:a.sn,bin:a.system||'',system:a.fileName||'',dom:a.dom,pis:a.pis,osd:a.osd,osdMonth:a.osdMonth,status:a.status};});
-      html+=buildOSDAlertsHTML(csvAlertsForDisplay, 'OSD Alerts — Uploaded Files ('+csvOSD.length+')');
+      html+=buildOSDAlertsHTML(csvAlertsForDisplay, 'OSD Alerts — Inventory ('+csvOSD.length+')');
     }
   }
 
@@ -7416,7 +7420,7 @@ function renderCSVUpload(){
   html+=`<div class="psr-section">
     <div class="psr-section-title">📁 Uploaded Files</div>`;
 
-  // OSD alerts from uploaded files
+  // OSD alerts from inventory
   const csvOSDAlerts=getCSVFileOSDAlerts();
   if(csvOSDAlerts.length>0){
     const reds=csvOSDAlerts.filter(a=>a.status==='red');
@@ -7489,7 +7493,7 @@ function renderCSVViewer(c){
       <tbody>`;
   pageRows.forEach((row,i)=>{
     html+=`<tr><td style="color:var(--text-muted);">${startIdx+i+1}</td>`;
-    row.forEach((cell,ci)=>html+=`<td>${esc(/dom|pis|pack|exp/i.test(file.headers[ci]||'')?fixExcelDate(cell):String(cell||''))}</td>`);
+    row.forEach((cell,ci)=>html+=`<td>${esc(/dom|pis/i.test(file.headers[ci]||'')?toMMYY(cell):/pack|exp/i.test(file.headers[ci]||'')?fixExcelDate(cell):String(cell||''))}</td>`);
     html+=`</tr>`;
   });
   html+=`</tbody></table></div>`;
@@ -7629,11 +7633,16 @@ function handleCSVFile(file){
         loadSheetJS(function(){
           var wb=XLSX.read(new Uint8Array(e.target.result),{type:'array'});
           var ws=wb.Sheets[wb.SheetNames[0]];
-          var data=XLSX.utils.sheet_to_json(ws,{header:1});
-          if(data.length>0){
-            csvParsedData={headers:data[0].map(String), rows:data.slice(1)};
-            showSystemPicker();
+          var data=XLSX.utils.sheet_to_json(ws,{header:1,defval:''});
+          // Header row = first of the top 15 rows that mentions "serial"/"sn"; otherwise row 1
+          var hr=0;
+          for(var _i=0;_i<Math.min(15,data.length);_i++){
+            if((data[_i]||[]).some(function(c){var h=String(c==null?'':c).toLowerCase().replace(/[^a-z0-9]/g,'');return h.includes('serial')||h==='sn';})){hr=_i;break;}
           }
+          if(data.length>hr+1){
+            csvParsedData={headers:Array.from(data[hr],function(v){return String(v==null?'':v).trim();}), rows:data.slice(hr+1)};
+            showSystemPicker();
+          } else { toast('❌ File needs a header row and at least one data row','error'); }
         });
       }catch(err){toast('❌ Error reading Excel file','error');}
     };
@@ -7695,8 +7704,8 @@ function autoDetectColumns(){
   csvColumnMap={};
   fields.forEach(function(f){
     var idx=headers.findIndex(function(h){
-      var hl=h.toLowerCase().replace(/[^a-z0-9]/g,'');
-      if(f.key==='serialNumber') return hl.includes('serial')||hl==='sn'||hl.startsWith('sn');
+      var hl=String(h==null?'':h).toLowerCase().replace(/[^a-z0-9]/g,'');
+      if(f.key==='serialNumber') return hl.includes('serial')||hl==='sn'||hl==='sno'||hl==='snnumber';
       if(f.key==='dom') return hl.includes('dom')||hl.includes('manufacture');
       if(f.key==='pis') return hl==='pis';
       if(f.key==='dBag') return hl.includes('dbag')||hl.includes('dbag');
@@ -7721,12 +7730,21 @@ function showSystemPicker(){
   body+='<div style="font-size:13px;font-weight:600;margin-bottom:8px;">Which parachute system is this file for?</div>';
   body+='<select id="sysPickerSelect" style="width:100%;background:var(--bg-input);border:1px solid var(--border);border-radius:6px;color:var(--text-primary);padding:10px 12px;font-size:14px;font-family:inherit;outline:none;">';
   sysOpts.forEach(function(s){ body+='<option value="'+s+'">'+s+'</option>'; });
-  body+='</select></div>';
+  body+='</select>';
+  if(csvColumnMap.serialNumber===undefined){
+    body+='<div style="font-size:13px;font-weight:600;margin:16px 0 8px;color:var(--warning,#d97706);">⚠️ Couldn\'t find the serial number column. Which one is it?</div>';
+    body+='<select id="serialColPicker" style="width:100%;background:var(--bg-input);border:1px solid var(--border);border-radius:6px;color:var(--text-primary);padding:10px 12px;font-size:14px;font-family:inherit;outline:none;"><option value="">— pick column —</option>';
+    csvParsedData.headers.forEach(function(h,i){ if(h) body+='<option value="'+i+'">'+esc(h)+'</option>'; });
+    body+='</select>';
+  }
+  body+='</div>';
   showConfirm('Import File', body, [
     {label:'Cancel', cls:'btn-secondary', fn:function(){ csvReset(); }},
     {label:'✅ Import', cls:'btn-primary', fn:function(){
       var sel=document.getElementById('sysPickerSelect');
       window._csvImportSys=sel?sel.value:'T-11';
+      var sp=document.getElementById('serialColPicker');
+      if(sp&&sp.value!==''){ csvColumnMap.serialNumber=parseInt(sp.value); }
       csvDoImport();
     }}
   ]);
@@ -7760,8 +7778,11 @@ function csvDoImport(){
     var mapped=mapKeys.map(function(k){return String(row[csvColumnMap[k]]||'');});
     var unmapped=unmappedIdxs.map(function(i){return String(row[i]||'');});
     // Convert Excel serial numbers in date columns to real dates
-    ['dom','pis','packDate','expirationDate'].forEach(function(k){
+    ['packDate','expirationDate'].forEach(function(k){
       var ix=mapKeys.indexOf(k); if(ix>=0) mapped[ix]=fixExcelDate(mapped[ix]);
+    });
+    ['dom','pis'].forEach(function(k){
+      var ix=mapKeys.indexOf(k); if(ix>=0) mapped[ix]=toMMYY(mapped[ix]);
     });
     return mapped.concat(unmapped);
   });
@@ -9508,7 +9529,7 @@ function renderInventory(){
   Object.keys(S.masterInventory||{}).forEach(function(k){
     var it=S.masterInventory[k]; if(!it) return;
     ['dom','pis'].forEach(function(f){
-      var nv=fixExcelDate(it[f]); if(it[f]&&nv!==String(it[f]).trim()){it[f]=nv;_fixed=true;}
+      var nv=toMMYY(it[f]); if(it[f]&&nv!==String(it[f]).trim()){it[f]=nv;_fixed=true;}
     });
   });
   if(_fixed) save();
@@ -9598,9 +9619,9 @@ function renderInventory(){
     html+='<tr>';
     html+='<td><input type="checkbox" class="inv-cb" data-sn="'+esc(sn)+'"></td>';
     html+='<td style="font-weight:600;cursor:pointer;color:var(--accent);" onclick="showChuteHistory(\''+esc(sn)+'\')" title="Click for history">'+esc(sn)+'</td>';
-    html+='<td style="font-size:11px;">'+(item.dom||'—')+'</td>';
-    html+='<td style="font-size:11px;">'+(item.pis||'—')+'</td>';
-    html+='<td style="font-size:11px;">'+(item.osd||'—')+'</td>';
+    html+='<td style="font-size:11px;">'+(toMMYY(item.dom)||'—')+'</td>';
+    html+='<td style="font-size:11px;">'+(toMMYY(item.pis)||'—')+'</td>';
+    html+='<td style="font-size:11px;">'+(calcOSDString(item.dom,item.pis)||toMMYY(item.osd)||'—')+'</td>';
     html+='<td style="font-size:11px;color:var(--text-muted);">'+location+'</td>';
     html+='<td><select onchange="updateInventorySystemType(\''+esc(sn)+'\',this.value)" style="background:var(--bg-input);border:1px solid var(--border);border-radius:4px;color:var(--text-primary);padding:3px 6px;font-size:11px;outline:none;font-family:inherit;max-width:90px;">'+sysOpts+'</select></td>';
     html+='<td style="display:flex;gap:4px;">';
